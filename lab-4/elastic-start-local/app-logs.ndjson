@@ -1,0 +1,80 @@
+{"index": {}}
+{"timestamp": "2026-11-06T13:02:11Z", "level": "INFO", "service": "api-gateway", "message": "GET /api/catalog/items 200 in 45ms", "trace_id": "a1f3c9e2"}
+{"index": {}}
+{"timestamp": "2026-11-06T13:02:11Z", "level": "INFO", "service": "catalog-service", "message": "Fetched 24 items from cache", "trace_id": "a1f3c9e2"}
+{"index": {}}
+{"timestamp": "2026-11-06T14:15:40Z", "level": "INFO", "service": "auth-service", "message": "User login successful for user_id=1042", "trace_id": "b7d21e04"}
+{"index": {}}
+{"timestamp": "2026-11-06T14:16:02Z", "level": "WARN", "service": "auth-service", "message": "Password will expire in 3 days for user_id=1042", "trace_id": "b7d21e04"}
+{"index": {}}
+{"timestamp": "2026-11-06T15:30:27Z", "level": "INFO", "service": "api-gateway", "message": "POST /api/orders 201 in 312ms", "trace_id": "c4e8a611"}
+{"index": {}}
+{"timestamp": "2026-11-06T15:30:27Z", "level": "INFO", "service": "order-service", "message": "Order 58113 created with 3 items", "trace_id": "c4e8a611"}
+{"index": {}}
+{"timestamp": "2026-11-06T15:30:28Z", "level": "INFO", "service": "payment-service", "message": "Payment authorized for order 58113 amount=7990 RUB", "trace_id": "c4e8a611"}
+{"index": {}}
+{"timestamp": "2026-11-06T15:30:29Z", "level": "INFO", "service": "notification-service", "message": "Order confirmation email queued for order 58113", "trace_id": "c4e8a611"}
+{"index": {}}
+{"timestamp": "2026-11-06T17:45:03Z", "level": "WARN", "service": "catalog-service", "message": "Slow query on products table took 2300ms", "trace_id": "d9b04f37"}
+{"index": {}}
+{"timestamp": "2026-11-06T18:12:56Z", "level": "ERROR", "service": "payment-service", "message": "Payment gateway timeout after 30s for order 58140", "trace_id": "e2a7c158"}
+{"index": {}}
+{"timestamp": "2026-11-06T18:12:57Z", "level": "ERROR", "service": "order-service", "message": "Order 58140 failed: payment service unavailable", "trace_id": "e2a7c158"}
+{"index": {}}
+{"timestamp": "2026-11-06T18:12:57Z", "level": "WARN", "service": "api-gateway", "message": "POST /api/orders 503 in 30120ms", "trace_id": "e2a7c158"}
+{"index": {}}
+{"timestamp": "2026-11-06T19:40:18Z", "level": "INFO", "service": "auth-service", "message": "Token refreshed for user_id=2210", "trace_id": "f5c3d982"}
+{"index": {}}
+{"timestamp": "2026-11-06T20:05:44Z", "level": "WARN", "service": "notification-service", "message": "SMTP server responded slowly, retrying in 5s", "trace_id": "0a6e7b19"}
+{"index": {}}
+{"timestamp": "2026-11-06T20:05:50Z", "level": "INFO", "service": "notification-service", "message": "Email delivered to customer after retry", "trace_id": "0a6e7b19"}
+{"index": {}}
+{"timestamp": "2026-11-06T22:31:09Z", "level": "ERROR", "service": "catalog-service", "message": "Connection refused to database replica db-2", "trace_id": "1b8f2ca0"}
+{"index": {}}
+{"timestamp": "2026-11-06T22:31:10Z", "level": "WARN", "service": "catalog-service", "message": "Falling back to primary database db-1", "trace_id": "1b8f2ca0"}
+{"index": {}}
+{"timestamp": "2026-11-07T00:10:33Z", "level": "INFO", "service": "api-gateway", "message": "GET /api/health 200 in 3ms", "trace_id": "2c9d3e71"}
+{"index": {}}
+{"timestamp": "2026-11-07T01:22:47Z", "level": "WARN", "service": "auth-service", "message": "Too many failed login attempts for user_id=3307", "trace_id": "3d0e4f82"}
+{"index": {}}
+{"timestamp": "2026-11-07T01:23:15Z", "level": "ERROR", "service": "auth-service", "message": "Account locked for user_id=3307 after 5 failed attempts", "trace_id": "3d0e4f82"}
+{"index": {}}
+{"timestamp": "2026-11-07T03:48:02Z", "level": "INFO", "service": "order-service", "message": "Scheduled cleanup removed 112 expired carts", "trace_id": "4e1f5093"}
+{"index": {}}
+{"timestamp": "2026-11-07T05:14:26Z", "level": "INFO", "service": "api-gateway", "message": "GET /api/catalog/items?category=shoes 200 in 61ms", "trace_id": "5f2a61a4"}
+{"index": {}}
+{"timestamp": "2026-11-07T05:14:26Z", "level": "INFO", "service": "catalog-service", "message": "Search returned 87 products for category shoes", "trace_id": "5f2a61a4"}
+{"index": {}}
+{"timestamp": "2026-11-07T06:59:39Z", "level": "ERROR", "service": "payment-service", "message": "Payment declined by bank for order 58201: insufficient funds", "trace_id": "6a3b72b5"}
+{"index": {}}
+{"timestamp": "2026-11-07T06:59:40Z", "level": "INFO", "service": "order-service", "message": "Order 58201 moved to status payment_failed", "trace_id": "6a3b72b5"}
+{"index": {}}
+{"timestamp": "2026-11-07T08:03:11Z", "level": "WARN", "service": "api-gateway", "message": "Rate limit exceeded for client 10.0.4.17", "trace_id": "7b4c83c6"}
+{"index": {}}
+{"timestamp": "2026-11-07T08:30:52Z", "level": "INFO", "service": "auth-service", "message": "User logout for user_id=1042", "trace_id": "8c5d94d7"}
+{"index": {}}
+{"timestamp": "2026-11-07T09:17:05Z", "level": "ERROR", "service": "notification-service", "message": "Failed to send SMS: provider returned 500", "trace_id": "9d6ea5e8"}
+{"index": {}}
+{"timestamp": "2026-11-07T09:17:35Z", "level": "INFO", "service": "notification-service", "message": "SMS sent via backup provider", "trace_id": "9d6ea5e8"}
+{"index": {}}
+{"timestamp": "2026-11-07T10:02:48Z", "level": "INFO", "service": "api-gateway", "message": "POST /api/orders 201 in 287ms", "trace_id": "ae7fb6f9"}
+{"index": {}}
+{"timestamp": "2026-11-07T10:02:48Z", "level": "INFO", "service": "order-service", "message": "Order 58233 created with 1 items", "trace_id": "ae7fb6f9"}
+{"index": {}}
+{"timestamp": "2026-11-07T10:02:49Z", "level": "INFO", "service": "payment-service", "message": "Payment authorized for order 58233 amount=1990 RUB", "trace_id": "ae7fb6f9"}
+{"index": {}}
+{"timestamp": "2026-11-07T10:45:21Z", "level": "WARN", "service": "payment-service", "message": "Payment gateway latency high: 4800ms", "trace_id": "bf80c70a"}
+{"index": {}}
+{"timestamp": "2026-11-07T11:08:14Z", "level": "ERROR", "service": "payment-service", "message": "Payment gateway timeout after 30s for order 58240", "trace_id": "c091d81b"}
+{"index": {}}
+{"timestamp": "2026-11-07T11:08:15Z", "level": "ERROR", "service": "order-service", "message": "Order 58240 failed: payment service unavailable", "trace_id": "c091d81b"}
+{"index": {}}
+{"timestamp": "2026-11-07T11:08:15Z", "level": "WARN", "service": "api-gateway", "message": "POST /api/orders 503 in 30090ms", "trace_id": "c091d81b"}
+{"index": {}}
+{"timestamp": "2026-11-07T11:20:37Z", "level": "INFO", "service": "catalog-service", "message": "Cache warmed up with 1500 products", "trace_id": "d1a2e92c"}
+{"index": {}}
+{"timestamp": "2026-11-07T11:41:59Z", "level": "ERROR", "service": "api-gateway", "message": "Upstream order-service connection timeout", "trace_id": "e2b3fa3d"}
+{"index": {}}
+{"timestamp": "2026-11-07T11:52:30Z", "level": "INFO", "service": "auth-service", "message": "User login successful for user_id=4518", "trace_id": "f3c40b4e"}
+{"index": {}}
+{"timestamp": "2026-11-07T12:00:04Z", "level": "INFO", "service": "api-gateway", "message": "GET /api/health 200 in 2ms", "trace_id": "04d51c5f"}

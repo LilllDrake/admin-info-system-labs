@@ -1,0 +1,32 @@
+groups:
+  - name: elasticsearch
+    rules:
+      - alert: ElasticsearchClusterRed
+        expr: elasticsearch_cluster_health_status{color="red"} == 1
+        for: 10s
+        labels:
+          severity: critical
+        annotations:
+          summary: "Кластер Elasticsearch в статусе red"
+          description: "Хотя бы один первичный шард недоступен дольше 1 минуты"
+
+      - alert: ElasticsearchDiskSpaceLow
+        expr: elasticsearch_filesystem_data_available_bytes / elasticsearch_filesystem_data_size_bytes * 100 < 15
+        for: 10s
+        labels:
+          severity: warning
+        annotations:
+          summary: "Мало места на диске Elasticsearch"
+          description: "Свободно {{ $value | printf \"%.1f\" }}% диска дольше 5 минут"
+
+      - alert: ElasticsearchHeapHigh
+        expr: elasticsearch_jvm_memory_used_bytes{area="heap"} / elasticsearch_jvm_memory_max_bytes{area="heap"} * 100 > 85
+        for: 10s
+        labels:
+          severity: warning
+        annotations:
+          summary: "Heap JVM почти заполнен"
+          description: "Heap занят на {{ $value | printf \"%.1f\" }}% дольше 5 минут"
+
+
+          

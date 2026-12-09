@@ -1,0 +1,118 @@
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.7.4
+    ports:
+      - 127.0.0.1:8080:8080
+    command: start-dev
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KC_BOOTSTRAP_ADMIN_USERNAME}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_BOOTSTRAP_ADMIN_PASSWORD}
+    volumes:
+      - ./conf/keycloak.conf:/opt/keycloak/conf/keycloak.conf:ro
+      - keycloak_data:/opt/keycloak/data
+  
+  gitlab:
+    image: gitlab/gitlab-ee:19.6.0-ee.0
+    hostname: gitlab                             
+    shm_size: "256m"                             
+
+    environment:
+      # Эти три значения Compose берёт из .env и передаёт контейнеру GitLab.
+      # :? означает, что Compose выдаст указанную ошибку, если значение пустое или отсутствует.
+      GITLAB_OIDC_CLIENT_ID: "${GITLAB_OIDC_CLIENT_ID:?Set GitLab OIDC client ID}"
+      GITLAB_OIDC_CLIENT_SECRET: "${GITLAB_OIDC_CLIENT_SECRET:?Set GitLab OIDC client secret}"
+      GITLAB_OIDC_ISSUER: "${GITLAB_OIDC_ISSUER:?Set Keycloak issuer URL}"
+
+      # | передаёт весь блок ниже как одну многострочную переменную.
+      # Внутри блока настройки GitLab записаны на Ruby.
+      GITLAB_OMNIBUS_CONFIG: |
+        # Адрес самого GitLab, который ты открываешь в браузере.
+        external_url 'https://localhost'
+        letsencrypt['enable'] = false
+        gitlab_rails['nginx']['listen_port'] = 8929
+        gitlab_rails['nginx']['listen_https'] = false
+
+        # Начальный пароль встроенного администратора root в GitLab.
+        gitlab_rails['initial_root_password'] = '${GITLAB_ROOT_PASSWORD}'
+
+        # Включает OmniAuth — механизм входа через внешних провайдеров.
+        gitlab_rails['omniauth_enabled'] = true
+
+        # Разрешает создать локальную учётную запись при первом входе через OIDC.
+        gitlab_rails['omniauth_allow_single_sign_on'] = ['openid_connect']
+
+        # Для лабы пользователь сможет войти без ручного одобрения админом GitLab.
+        gitlab_rails['omniauth_block_auto_created_users'] = false
+
+        # Список внешних провайдеров входа. Здесь у нас один — Keycloak через OIDC.
+        gitlab_rails['omniauth_providers'] = [
+          {
+            name: 'openid_connect', # Какой провайдер GitLab должен подключить.
+            label: 'Keycloak',     # Название на кнопке входа.
+            args: {                # Настройки этого провайдера.
+              name: 'openid_connect', # Имя OIDC-стратегии в OmniAuth.
+
+              # openid запрашивает ID-токен, profile и email — данные профиля.
+              scope: ['openid', 'profile', 'email'],
+
+              # После входа браузер вернётся в GitLab с одноразовым кодом.
+              response_type: 'code',
+
+              # Адрес realm, которому GitLab доверяет как издателю токенов.
+              issuer: ENV.fetch('GITLAB_OIDC_ISSUER'),
+
+              discovery: false,
+              client_auth_method: 'query',
+              pkce: true,
+              client_options: {
+                identifier: ENV.fetch('GITLAB_OIDC_CLIENT_ID'),
+                secret: ENV.fetch('GITLAB_OIDC_CLIENT_SECRET'),
+                redirect_uri: 'https://localhost/users/auth/openid_connect/callback',
+                scheme: 'http',
+                authorization_endpoint: 'http://keycloak:8080/realms/devops/protocol/openid-connect/auth',
+                token_endpoint: 'http://keycloak:8080/realms/devops/protocol/openid-connect/token',
+                userinfo_endpoint: 'http://keycloak:8080/realms/devops/protocol/openid-connect/userinfo',
+                jwks_uri: 'http://keycloak:8080/realms/devops/protocol/openid-connect/certs'
+              }
+            }
+          }
+        ]
+    volumes:
+      - gitlab_config:/etc/gitlab # настройки и ключи
+      - gitlab_logs:/var/log/gitlab # логи
+      - gitlab_data:/var/opt/gitlab  
+
+  grafana:
+    image: grafana/grafana:13.2.1
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      GF_SERVER_ROOT_URL: "http://localhost:3000/"
+      GF_AUTH_GENERIC_OAUTH_ENABLED: "true"
+      GF_AUTH_GENERIC_OAUTH_NAME: "Keycloak"
+      GF_AUTH_GENERIC_OAUTH_ALLOW_SIGN_UP: "true"
+      GF_AUTH_GENERIC_OAUTH_CLIENT_ID: "${GRAFANA_OIDC_CLIENT_ID}"
+      GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET: "${GRAFANA_OIDC_CLIENT_SECRET}"
+      GF_AUTH_GENERIC_OAUTH_SCOPES: "openid profile email"
+      GF_AUTH_GENERIC_OAUTH_AUTH_URL: "http://keycloak:8080/realms/devops/protocol/openid-connect/auth"
+      GF_AUTH_GENERIC_OAUTH_TOKEN_URL: "http://keycloak:8080/realms/devops/protocol/openid-connect/token"
+      GF_AUTH_GENERIC_OAUTH_API_URL: "http://keycloak:8080/realms/devops/protocol/openid-connect/userinfo"
+    volumes:
+      - grafana_data:/var/lib/grafana
+
+  nginx:
+    image: nginx:stable-alpine
+    ports:
+      - "127.0.0.1:80:80"
+      - "127.0.0.1:443:443"
+    volumes:
+      - ./conf/gitlab-nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./conf/tls:/etc/nginx/tls:ro
+
+volumes:
+  keycloak_data:
+  gitlab_config:
+  gitlab_logs:
+  gitlab_data:
+  grafana_data:
+  

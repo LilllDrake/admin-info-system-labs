@@ -296,7 +296,7 @@ __________
       - ./conf/gitlab-nginx.conf:/etc/nginx/conf.d/default.conf:ro
 ```
 
-Для проверки открываю порт `8081` на Маке. Запрос с него попадёт на порт `80` в контейнере `nginx`. Через bind-mount подключаю конфиг
+### Создание `conf/gitlab-nginx.conf` с HTTP
 
 Создаю файл `conf/gitlab-nginx.conf` и записываю в него, куда nginx должен отправлять запросы.
 
@@ -327,10 +327,162 @@ lab-5-nginx-1      nginx:stable-alpine                "/docker-entrypoint.…"  
 
 ![image18](images/image18.png)
 
+### Создание `conf/gitlab-nginx.conf` с HTTPS
+
+Создаю каталог `conf/tls`,генерирую ключ с сертификатом и помещаю их в файлы `localhost.crt` и `localhost.key`: 
+
+```bash
+mkdir -p conf/tls
+openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
+  -keyout conf/tls/localhost.key \
+  -out conf/tls/localhost.crt \
+  -subj "/CN=localhost"
+```
+
+Монтирую каталог в контейнер `nginx` 
+
+```yml
+./conf/tls:/etc/nginx/tls:ro
+```
+
+Монтирую файл `conf/gitlab-nginx.conf` в контейнер как `/etc/nginx/conf.d/default.conf`. Сейчас у меня в файле `conf/gitlab-nginx.conf` только один блок `server` который настраивает `HTTP`. Добавляю строчки кода, теперь `nginx` отвечает кодом 301 и перенаправляет браузер на ту же страницу по `HTTPS`. 
+
+Для HTTPS добавляю отдельный блок на порту 443 и указываю в нём пути к сертификату и ключу внутри контейнера nginx. Браузер подключается к nginx по HTTPS, а nginx передаёт запрос GitLab по HTTP на gitlab:8929 внутри сети Docker. Через заголовок X-Forwarded-Proto nginx сообщает GitLab, что браузер подключился по HTTPS.
+
+```conf
+server {
+    listen 443 ssl;
+    server_name localhost;
+
+    ssl_certificate /etc/nginx/tls/localhost.crt;
+    ssl_certificate_key /etc/nginx/tls/localhost.key;
+
+    proxy_set_header Host localhost;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header X-Forwarded-Port 443;
+    proxy_set_header X-Forwarded-Ssl on;
+```
 
 
-________
-Извините, я не успела доделать лабу, не учла дедлайны и поздно за нее взялась. Лаба оказалась прям сложной, и в последние моменты не хочу жестко гптшить, просто чтобы сдать😭😭😭 
+Ограничиваю доступ к `/admin` по IP. Я разрешила доступ к админке только с адреса `127.0.0.1`, как его видит `nginx`. Для остальных адресов `nginx` возвращает `403`. Так я ограничила доступ к странице, где находятся настройки всей системы.
+
+Затем я добавила ограничение на лимит отправки формы входа. `nginx` считать запросы `POST` к `/users/sign_in` для каждого IP. Я задала темп шесть запросов в минуту с возможностью пропустить до четырёх дополнительных запросов при коротком всплеске. При превышении лимита `nginx` отвечает `429 Too Many Requests`. Это будет ограничивать действия злоумышленников.
+
+```
+map $request_method $gitlab_login_key {
+    POST    $binary_remote_addr;
+    default "";
+}
+
+limit_req_zone $gitlab_login_key zone=gitlab_login:1m rate=6r/m;
+
+    location ~ "^/admin([./;]|$)" {
+        allow 127.0.0.1;
+        deny all;
+        proxy_pass http://gitlab:8929;
+    }
+
+    location ~ "^/users/sign_in([./;]|$)" {
+        limit_req zone=gitlab_login burst=4 nodelay;
+        limit_req_status 429;
+        proxy_pass http://gitlab:8929;
+    }
+```
+
+Проверяю, что `nginx` возвращает редирект 
+
+```bash
+curl -sSI 'http://localhost/users/sign_in?test=1'
+HTTP/1.1 301 Moved Permanently
+Server: nginx/1.30.9
+Date: Mon, 14 Dec 2026 19:58:45 GMT
+Content-Type: text/html
+Content-Length: 169
+Connection: keep-alive
+Location: https://localhost/users/sign_in?test=1
+```
+
+Теперь отправляю `curl` чтобы проверить что работает `gitlab` по `https` и при отправке добавляю путь к сертификату
+
+```bash
+curl --cacert tls/localhost.crt -sSI 'https://localhost/users/sign_in?test=1'
+HTTP/1.1 502 Bad Gateway
+Server: nginx/1.30.9
+Date: Mon, 14 Dec 2026 20:01:31 GMT
+Content-Type: text/html
+Content-Length: 157
+Connection: keep-alive
+```
+
+уэээээ че за бэд гетвэй
+
+Я начала копаться в логах, он там показал, что ему что-то не нравится в пароле, а потом еще и оказалось что у меня гитлаб в состоянии `exited`
+
+Я сменила пароль админа для гитлаб и запустила сервис заново
+
+```bash
+curl --cacert tls/localhost.crt -sSI 'https://localhost/users/sign_in?test=1'
+HTTP/1.1 200 OK
+Server: nginx/1.30.9
+Date: Mon, 14 Dec 2026 20:08:21 GMT
+```
+
+Теперь проверяю что могу зайти в гитлаб по `https://localhost`
+
+![image19](images/image19.png)
+
+Для проверки ограничения отправления запросов довожу `gitlab` своими попытками входа
+
+![image20](images/image20.png)
+
+Для проверки админки захожу на вм, кладу туда копию сертификата, добавляю в сервис нжинкс `- "192.168.1.103:8443:443"` на время и проверяю че скажет гитлаб
+
+![image21](images/image21.png)
+
+воооот на `/users/sign_in` получила `200 OK`, а на `/admin` получла `403 Forbidden`. Cтраница входа доступна с ВМ, а доступ к админке `nginx` ограничивает по `IP`
+
+## Часть 3 — CI/CD: статические и динамические раннеры
+
+
+
+Необходимо создать статический раннер в Docker Compose и, я решила, что буду создавать динамические задачи в Minikube. Прежду всего нужен какой то сервис, его я генерирую с помощью гптшки. 
+
+```bash
+ls
+Dockerfile      app.py          test_app.py
+```
+
+Добавила файл `test_app.py`, который будет запускаться раннером. В нем находятся тесты для проверки приложения, они проверяют, что /health возвращает `200 OK` и `{"status": "ok"}`. Второй проверяет, что запрос к несуществующему пути `/unknown` возвращает `404 Not Found`.
+
+Захожу в гитлаб `https://localhost` 
+
+Пипец... почему то я не могла войти как единый пользователь, `kyecloak` показывал ошибку. Я зашла на сервис и у меня куда-то пропал риалм че за фигня
+
+Пришлось создавать все по новой😭😭😭😭😭
+
+После создания проверяю что все поднимается и работает:
+
+```bash
+docker compose up -d gitlab grafana
+docker compose ps gitlab grafana
+NAME               IMAGE                              COMMAND                  SERVICE    CREATED          STATUS                            PORTS
+lab-5-gitlab-1     gitlab/gitlab-ee:19.6.0-ee.0       "/assets/init-contai…"   gitlab     8 seconds ago    Up 6 seconds (health: starting)   22/tcp, 80/tcp, 443/tcp
+lab-5-grafana-1    grafana/grafana:13.2.1             "/run.sh"                grafana    8 seconds ago    Up 6 seconds                      127.0.0.1:3000->3000/tcp
+lab-5-keycloak-1   quay.io/keycloak/keycloak:26.7.4   "/opt/keycloak/bin/k…"   keycloak   24 hours ago     Up 15 minutes                     127.0.0.1:8080->8080/tcp
+lab-5-nginx-1      nginx:stable-alpine                "/docker-entrypoint.…"   nginx      15 minutes ago   Up 15 minutes                     127.0.0.1:80->80/tcp, 127.0.0.1:443->443/tcp
+```
+
+гспд
+
+![image22](images/image22.png)
+
+
+
+🤭🤭🤭🤭🤭🤭🤭
+
+
 
 
 

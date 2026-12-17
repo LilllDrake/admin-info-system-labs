@@ -478,7 +478,24 @@ lab-5-nginx-1      nginx:stable-alpine                "/docker-entrypoint.…"  
 
 ![image22](images/image22.png)
 
+Буду пушить репу в гитлаб по HTTPS, для этого добавляю в гитлаб `access token` 
 
+```bash
+git -c credential.helper= -c credential.username=lildrake \
+  -c http.sslCAInfo="$PWD/lab-5/conf/tls/localhost.crt" \
+  subtree push --prefix=lab-5 https://localhost/lildrake/lab-5.git main
+git push using:  https://localhost/lildrake/lab-5.git main
+Enumerating objects: 42, done.
+Counting objects: 100% (42/42), done.
+Delta compression using up to 8 threads
+Compressing objects: 100% (40/40), done.
+error: RPC failed; HTTP 413 curl 22 The requested URL returned error: 413
+send-pack: unexpected disconnect while reading sideband packet
+Writing objects: 100% (42/42), 9.87 MiB | 15.55 MiB/s, done.
+Total 42 (delta 6), reused 0 (delta 0), pack-reused 0 (from 0)
+fatal: the remote end hung up unexpectedly
+Everything up-to-date
+```
 
 🤭🤭🤭🤭🤭🤭🤭
 

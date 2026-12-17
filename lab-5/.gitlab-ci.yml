@@ -1,0 +1,52 @@
+stages:
+  - test
+  - publish
+
+unit_tests:
+  stage: test
+  image: python:3.13-slim
+  tags: [dynamic-k8s]
+  script:
+    - python -m unittest discover -s app -v
+
+smoke_test:
+  stage: test
+  image: python:3.13-slim
+  tags: [dynamic-k8s]
+  script:
+    - |
+      python app/app.py &
+      app_pid=$!
+      trap 'kill "$app_pid" 2>/dev/null || true' EXIT
+      python - <<'PY'
+      import json
+      import time
+      from urllib.error import URLError
+      from urllib.request import urlopen
+
+      for attempt in range(10):
+          try:
+              with urlopen("http://127.0.0.1:8000/health", timeout=1) as response:
+                  assert response.status == 200
+                  assert json.load(response) == {"status": "ok"}
+              print("GET /health: 200 OK")
+              break
+          except URLError:
+              if attempt == 9:
+                  raise
+              time.sleep(1)
+      PY
+
+build_and_publish:
+  stage: publish
+  image: docker:27.5.1-cli
+  tags: [static-docker]
+  services:
+    - docker:27.5.1-dind
+  variables:
+    DOCKER_HOST: unix:///runner/services/docker/docker.sock
+  script:
+    - printf '%s' "$CI_REGISTRY_PASSWORD" | docker login "$CI_REGISTRY" -u "$CI_REGISTRY_USER" --password-stdin
+    - image_tag="$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA"
+    - docker build -t "$image_tag" app/
+    - docker push "$image_tag"

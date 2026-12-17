@@ -485,22 +485,298 @@ git -c credential.helper= -c credential.username=lildrake \
   -c http.sslCAInfo="$PWD/lab-5/conf/tls/localhost.crt" \
   subtree push --prefix=lab-5 https://localhost/lildrake/lab-5.git main
 git push using:  https://localhost/lildrake/lab-5.git main
-Enumerating objects: 42, done.
-Counting objects: 100% (42/42), done.
+Enumerating objects: 47, done.
+Counting objects: 100% (47/47), done.
 Delta compression using up to 8 threads
-Compressing objects: 100% (40/40), done.
-error: RPC failed; HTTP 413 curl 22 The requested URL returned error: 413
-send-pack: unexpected disconnect while reading sideband packet
-Writing objects: 100% (42/42), 9.87 MiB | 15.55 MiB/s, done.
-Total 42 (delta 6), reused 0 (delta 0), pack-reused 0 (from 0)
-fatal: the remote end hung up unexpectedly
-Everything up-to-date
+Compressing objects: 100% (45/45), done.
+Writing objects: 100% (47/47), 9.87 MiB | 15.17 MiB/s, done.
+Total 47 (delta 9), reused 0 (delta 0), pack-reused 0 (from 0)
+remote: Resolving deltas: 100% (9/9), done.
+To https://localhost/lildrake/lab-5.git
 ```
 
 🤭🤭🤭🤭🤭🤭🤭
+![image23](images/image23.png)
 
+### Распределение задач по раннерам
 
+Для проверок сервиса я выбрала `Kubernetes executor` в `Minikube`. Задача `unit_tests` запускает тесты приложения, а `smoke_test` запускает
+`app.py` отдельным процессом и проверяет HTTP-ответ на `/health`. У задач нет зависимости друг от друга, поэтому я поместила их в одну
+стадию и назначила обеим тег `dynamic-k8s`. Ожидаю, что при двух доступных слотах `Kubernetes` создаст два пода и удалит их после работы.
 
+Сборку и публикацию я назначила статическому Docker-раннеру с тегом `static-docker`. На каждый коммит нужна одна сборка после обеих проверок.
+Постоянный раннер использует `Docker Desktop`, запускает контейнер задачи и публикует образ в `GitLab Container Registry`. Тег образа совпадает с SHA коммита, чтобы по нему можно было определить версию исходников. 
 
+### Делаю GitLab доступным для раннеров
 
+Необходимо сделать так, чтобы раннеры могли забрать задачу и скачать репозиторий. У каждого контейнера свой `localhost`, поэтому внутри сети я даю nginx имя `gitlab-ci.lab5-ci.svc.cluster.local`. Использую сеть `lab-5_default`, которую Docker Compose уже создал для этой лабораторной
 
+В `docker-compose.yml` добавляю блок в сервис `nginx`:
+
+```yml
+
+    networks:
+      default:
+        aliases:
+          - gitlab-ci.lab5-ci.svc.cluster.local
+```
+
+По алиасу `Docker` найдёт `nginx` в этой сети
+
+В `conf/gitlab-nginx.conf` нахожу блок с `listen 443 ssl;` и заменяю в нём две строки:
+
+```conf
+    server_name localhost gitlab-ci.lab5-ci.svc.cluster.local;
+    ssl_certificate /etc/nginx/tls/gitlab-ci.crt;
+```
+
+`server_name` добавляет второе имя к уже работающему HTTPS. В `ssl_certificate` указываю сертификат для обоих имён. Строка `ssl_certificate_key` по-прежнему указывает на `localhost.key`, потому что для подписи использую этот ключ.
+
+создаю сертификат для двух имён
+
+```bash
+openssl req -new -x509 -sha256 -days 365 \
+  -key conf/tls/localhost.key \
+  -out conf/tls/gitlab-ci.crt \
+  -subj '/CN=localhost' \
+  -addext "subjectAltName=DNS:localhost,DNS:${LAB5_CI_HOST}" # имя для браузера и имя для CI
+```
+
+### Включение Container Registry
+
+собранный образ должен храниться в самом `GitLab`. Добавляю строки:
+
+```yml
+        registry_external_url 'https://gitlab-ci.lab5-ci.svc.cluster.local:5050'
+        registry_nginx['listen_https'] = false
+        registry['token_realm'] = 'https://gitlab-ci.lab5-ci.svc.cluster.local'
+```
+
+- `registry_external_url` включает Registry и задаёт его адрес. Порт **5050** нужен для отправки Docker-образа. По этому адресу к Registry обратится задача сборки.
+
+- `listen_https = false` задаёт HTTP между двумя контейнерами. HTTPS принимает внешний nginx, как уже сделано для GitLab на порту `443`.
+
+- `token_realm` задаёт адрес GitLab, у которого Docker запросит токен для Registry. Этот запрос идёт на обычный HTTPS-порт `443`
+
+В конец `conf/gitlab-nginx.conf` добавляю отдельный блок для Registry
+
+```conf
+server {
+    listen 5050 ssl;
+    server_name gitlab-ci.lab5-ci.svc.cluster.local;
+
+    ssl_certificate /etc/nginx/tls/gitlab-ci.crt;
+    ssl_certificate_key /etc/nginx/tls/localhost.key;
+
+    client_max_body_size 0;
+
+    location / {
+        proxy_http_version 1.1;
+        proxy_request_buffering off;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_pass http://gitlab:5050;
+    }
+}
+```
+
+`listen 5050 ssl` будет принимать запрос от задачи сборки. `proxy_pass` будет отправлять его на порт `5050` внутри контейнера `gitlab`. У этих контейнеров разные адреса, поэтому оба могут использовать один номер порта. `client_max_body_size 0` убирает лимит размера запроса на этом порту, чтобы nginx пропускал слои Docker-образа.`proxy_request_buffering off` позволяет передавать слои дальше по мере загрузки
+
+запускаю сервисы
+
+```bash
+[+] up 4/4
+ ✔ Container lab-5-grafana-1  Running                                                                                                                             0.0s
+ ✔ Container lab-5-keycloak-1 Running                                                                                                                             0.0s
+ ✔ Container lab-5-gitlab-1   Recreated                                                                                                                           1.5s
+ ✔ Container lab-5-nginx-1    Recreated                                                                                                                           0.6s
+lildrake@MacBook-Air-Evelina lab-5 % docker compose ps
+NAME               IMAGE                              COMMAND                  SERVICE    CREATED          STATUS                             PORTS
+lab-5-gitlab-1     gitlab/gitlab-ee:19.6.0-ee.0       "/assets/init-contai…"   gitlab     13 seconds ago   Up 11 seconds (health: starting)   22/tcp, 80/tcp, 443/tcp
+lab-5-grafana-1    grafana/grafana:13.2.1             "/run.sh"                grafana    44 hours ago     Up About an hour                   127.0.0.1:3000->3000/tcp
+lab-5-keycloak-1   quay.io/keycloak/keycloak:26.7.4   "/opt/keycloak/bin/k…"   keycloak   2 days ago       Up About an hour                   127.0.0.1:8080->8080/tcp
+lab-5-nginx-1      nginx:stable-alpine                "/docker-entrypoint.…"   nginx      13 seconds ago   Up 11 seconds                      127.0.0.1:80->80/tcp, 127.0.0.1:443->443/tcp
+lildrake@MacBook-Air-Evelina lab-5 % 
+```
+
+### Запуск статического раннера
+
+Делаю так, чтобы один постоянный раннер забирал задачу сборки. В `docker-compose.yml` добавляю этот сервис
+
+```yml
+  gitlab-runner:
+    image: gitlab/gitlab-runner:v19.6.0
+    restart: unless-stopped
+    volumes:
+      - ./conf/tls/static-runner:/etc/gitlab-runner
+      - ./conf/tls/gitlab-ci.crt:/ci/gitlab-ci.crt:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+```
+
+Использую версию раннера `19.6.0`, как у `GitLab`. `restart: unless-stopped` запускает контейнер снова при перезапуске `Docker`, первый том сохраняет настройки раннера, а второй передаёт ему сертификат `GitLab`. Через `Docker` `socket` раннер создаёт контейнеры задач
+
+Создаю в `GitLab` раннер с тегом `static-docker` и копирую его токен, cоздаю папку `conf/tls/static-runner` для настроек раннера, kопирую сертификат `gitlab-ci.crt` в `registry-certs` под именем `ca.crt`, чтобы `Docker` доверял `Container Registry`.
+
+Запускаю временный контейнер командой `docker compose run --rm` и регистрирую раннер по токену. Сертификат подключён к контейнеру через volumes, чтобы раннер мог проверить HTTPS-соединение с `GitLab`. После регистрации временный контейнер удаляется, а `config.toml` остаётся в папке `conf/tls/static-runner`
+
+![image24](images/image24.png)
+
+теперь запускаю постоянный контейнер, который будет забирать задачи
+
+```bash
+docker compose up -d gitlab-runner
+[+] up 1/1
+ ✔ Container lab-5-gitlab-runner-1 Created  
+```
+
+![image25](images/image25.png)
+
+оппппаааааа
+
+### Подключение раннера в Minikube
+
+Делаю так, чтобы каждая проверка запускалась в своём поде, а обе проверки могли идти одновременно. Сначала запускаю `Minikube` в существующей сети Docker. В моей сети `172.18.0.2` уже занят Keycloak, поэтому задаю свободный адрес `172.18.0.20` через `--static-ip`.
+
+```bash
+minikube start -p lab5-ci --driver=docker --network=lab-5_default \
+  --static-ip=172.18.0.20 --cpus=2 --memory=3000 --keep-context \
+  --base-image=gcr.io/k8s-minikube/kicbase:v0.0.50
+```
+
+Проверяю узел
+
+```bash
+kubectl --context lab5-ci get nodes
+NAME      STATUS   ROLES           AGE   VERSION
+lab5-ci   Ready    control-plane   40s   v1.35.1
+```
+
+создаю namespace для раннера
+
+```bash
+kubectl --context lab5-ci create namespace lab5-ci
+namespace/lab5-ci created
+```
+
+Теперь подам нужен маршрут до `nginx`. Для этого получаю его `IP` из `Docker` и создаю `Service` в `Kubernetes`
+
+```yml
+LAB5_NGINX_IP=$(docker inspect \
+  -f '{{(index .NetworkSettings.Networks "lab-5_default").IPAddress}}' \
+  "$(docker compose ps -q nginx)")
+
+kubectl --context lab5-ci -n lab5-ci apply -f - <<YAML
+apiVersion: v1
+kind: Service
+metadata:
+  name: gitlab-ci
+spec:
+  ports:
+    - name: https
+      port: 443
+---
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata:
+  name: gitlab-ci-nginx
+  labels:
+    kubernetes.io/service-name: gitlab-ci
+addressType: IPv4
+ports:
+  - name: https
+    port: 443
+endpoints:
+  - addresses: ["$LAB5_NGINX_IP"]
+YAML
+```
+
+`EndpointSlice` говорит, на какой IP отправить запрос к сервису. Если Docker выдаст nginx новый IP после пересоздания контейнера, повторяю этот блок
+
+В GitLab снова открываю `Create project runner`. Ставлю тег `dynamic-k8s`, пишу описание `lab-5 Kubernetes` и копирую новый токен. Создаю в `Minikube` два секрета - с токеном и с сертификатом `GitLab`.
+
+![image26](images/image26.png)
+
+Устанавливаю GitLab Runner через Helm. `concurrent: 2` даёт два слота для задач. `rbac.create: true` даёт менеджеру права создавать и удалять поды в namespace. `certsSecretName` и `runners.secret` указывают на два только что созданных секрета
+
+```bash
+helm upgrade --install lab5-k8s gitlab/gitlab-runner
+
+gitlabUrl: https://gitlab-ci.lab5-ci.svc.cluster.local
+certsSecretName: gitlab-cert
+concurrent: 2
+rbac:
+  create: true
+runners:
+  secret: gitlab-runner-token
+  config: |
+    [[runners]]
+      clone_url = "https://gitlab-ci.lab5-ci.svc.cluster.local"
+      [runners.kubernetes]
+        namespace = "lab5-ci"
+        image = "python:3.13-slim"
+```
+
+![image27](images/image27.png)
+
+### пайплайн
+
+GitLab должен запустить две проверки параллельно, дождаться их успеха и собрать образ. В папке `lab-5` создаю `.gitlab-ci.yml`. `unit_tests` запускает уже написанные проверки `/health` и `/unknown`. `smoke_test` запускает `app.py` как отдельный процесс и проверяет, что приложение действительно слушает порт `8000`. У обеих задач стадия `test`, поэтому GitLab может запустить их одновременно. У сборки стадия `publish`, она ждёт обе проверки. `docker build … app/` использует существующий `app/Dockerfile`, а `CI_COMMIT_SHA` даёт каждому образу тег его коммита. Данные для входа в Registry передаёт GitLab через `CI_REGISTRY_USER` и `CI_REGISTRY_PASSWORD`.
+
+```conf
+stages:
+  - test
+  - publish
+
+unit_tests:
+  stage: test
+  image: python:3.13-slim
+  tags: [dynamic-k8s]
+  script:
+    - python -m unittest discover -s app -v
+
+smoke_test:
+  stage: test
+  image: python:3.13-slim
+  tags: [dynamic-k8s]
+  script:
+    - |
+      python app/app.py &
+      app_pid=$!
+      trap 'kill "$app_pid" 2>/dev/null || true' EXIT
+      python - <<'PY'
+      import json
+      import time
+      from urllib.error import URLError
+      from urllib.request import urlopen
+
+      for attempt in range(10):
+          try:
+              with urlopen("http://127.0.0.1:8000/health", timeout=1) as response:
+                  assert response.status == 200
+                  assert json.load(response) == {"status": "ok"}
+              print("GET /health: 200 OK")
+              break
+          except URLError:
+              if attempt == 9:
+                  raise
+              time.sleep(1)
+      PY
+
+build_and_publish:
+  stage: publish
+  image: docker:27.5.1-cli
+  tags: [static-docker]
+  services:
+    - docker:27.5.1-dind
+  variables:
+    DOCKER_HOST: unix:///runner/services/docker/docker.sock
+  script:
+    - printf '%s' "$CI_REGISTRY_PASSWORD" | docker login "$CI_REGISTRY" -u "$CI_REGISTRY_USER" --password-stdin
+    - image_tag="$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA"
+    - docker build -t "$image_tag" app/
+    - docker push "$image_tag"
+```
+
+### Проверка результата
+
+Запускаю наблюдение до отправки `kubectl --context lab5-ci -n lab5-ci get pods -w`

@@ -445,8 +445,6 @@ Date: Mon, 14 Dec 2026 20:08:21 GMT
 
 ## Часть 3 — CI/CD: статические и динамические раннеры
 
-
-
 Необходимо создать статический раннер в Docker Compose и, я решила, что буду создавать динамические задачи в Minikube. Прежду всего нужен какой то сервис, его я генерирую с помощью гптшки. 
 
 ```bash
@@ -479,6 +477,9 @@ lab-5-nginx-1      nginx:stable-alpine                "/docker-entrypoint.…"  
 ![image22](images/image22.png)
 
 Буду пушить репу в гитлаб по HTTPS, для этого добавляю в гитлаб `access token` 
+
+> Ошибка с которой я столкнулась
+ В терминале после пуша я увидела ошибку HTTP 413, я заглянула в логи нжинкс и там увидела, что он отклонил запрос из-за размера. оказывается, что гит пытался отправить пакет на 9,87 мб, потому что у nginx действовал лимит только 1 мб. Поэтому я добавила client_max_body_size 32m в .conf в блок HTTPS, применила настройки и повторила отправку, и только после этого в GitLab появилась ветка main с файлами.
 
 ```bash
 git -c credential.helper= -c credential.username=lildrake \
@@ -780,3 +781,200 @@ build_and_publish:
 ### Проверка результата
 
 Запускаю наблюдение до отправки `kubectl --context lab5-ci -n lab5-ci get pods -w`
+
+Пушу пайплайн в гитлаб... ииии он падает с ошибкой
+
+```bash
+ERROR: Job failed: prepare environment: waiting for pod running: pulling image "registry.gitlab.com/gitlab-org/gitlab-runner/gitlab-runner-helper:x86_64-v19.7.0" for container init-permissions: image pull failed: no matching manifest for linux/arm64/v8 in the manifest list entries. Check https://docs.gitlab.com/runner/shells/#shell-profile-loading for more information
+```
+
+>Тут раннер попытался скачать образ, а докер сказал что он ноу мэтчинг . Я проверила архитектуру миникуба и он показал арм64, поэтому я добавляю в настройках кубернетис кластера через хела строчку helper_image_autoset_arch_and_os = true, чтобы он конкретно выбирал образ под свою архитектуру
+
+после этого делаю ретрай 
+
+![image28](images/image28.png)
+
+Проверяю, что в Container Registry появился образ с тегом
+
+![image29](images/image29.png)
+
+Чтобы проверить параллельность подов я открываю наблюдение с событиями и заново запускаю пайплайн
+
+```bash
+lildrake@MacBook-Air-Evelina lab-5 % kubectl --context lab5-ci -n lab5-ci get pods -w --output-watch-events
+EVENT      NAME                                      READY   STATUS    RESTARTS       AGE
+ADDED      lab5-k8s-gitlab-runner-86d8b5c89c-bn2kr   1/1     Running   5 (124m ago)   128m
+ADDED      runner-bjrjexddu-project-1-concurrent-0-654bez1p   0/2     Pending   0              0s
+MODIFIED   runner-bjrjexddu-project-1-concurrent-0-654bez1p   0/2     Pending   0              0s
+MODIFIED   runner-bjrjexddu-project-1-concurrent-0-654bez1p   0/2     Init:0/1   0              0s
+ADDED      runner-bjrjexddu-project-1-concurrent-1-9gkq9tcb   0/2     Pending    0              0s
+MODIFIED   runner-bjrjexddu-project-1-concurrent-1-9gkq9tcb   0/2     Pending    0              0s
+MODIFIED   runner-bjrjexddu-project-1-concurrent-1-9gkq9tcb   0/2     Init:0/1   0              0s
+MODIFIED   runner-bjrjexddu-project-1-concurrent-0-654bez1p   0/2     PodInitializing   0              2s
+MODIFIED   runner-bjrjexddu-project-1-concurrent-1-9gkq9tcb   0/2     PodInitializing   0              1s
+MODIFIED   runner-bjrjexddu-project-1-concurrent-1-9gkq9tcb   2/2     Running           0              2s
+MODIFIED   runner-bjrjexddu-project-1-concurrent-0-654bez1p   2/2     Running           0              3s
+MODIFIED   runner-bjrjexddu-project-1-concurrent-1-9gkq9tcb   2/2     Terminating       0              6s
+MODIFIED   runner-bjrjexddu-project-1-concurrent-1-9gkq9tcb   2/2     Terminating       0              6s
+MODIFIED   runner-bjrjexddu-project-1-concurrent-0-654bez1p   2/2     Terminating       0              7s
+MODIFIED   runner-bjrjexddu-project-1-concurrent-0-654bez1p   2/2     Terminating       0              7s
+```
+
+> ну это пипец я в этой части практически на каждом шагу сталкивалась с ошибками, из-за тупого гпт шла вообще не в ту сторону, в итоге еще сильнее себя закапывала... Люди заменят ии
+
+## Часть 4 — Мониторинг
+
+Возьму на мониторинг кейклок, так как он умеет отдавать метрики `prometheus.yml`, а также от него зависят `GitLab` и `Grafana`, сразу добавляю в `environment` кейклока `KC_METRICS_ENABLED: "true"`, он будет включать `/metrics` на служебном порту 9000.
+
+Добавляю сервисы prometheus, `alertmanager` и `webhook`. Настройка такая же, как и у прошлых лаб, только теперь в качестве цели для сбора метрик указываю `keycloak:9000`. `Keycloak` умеет отдавать метрики в формате `Prometheus`. `Prometheus` собирает и хранит эти метрики, `Alertmanager` получает срабатывающие алерты, а webhook использую для проверки доставки уведомлений.
+
+Добавляю файл `alert-rules.yml`, `alertmanager.yml`, `prometheus.yml`, 
+
+Заполняю `alertmanager.yml`
+
+```yml
+route:
+  receiver: local-webhook
+  group_by:
+    - alertname
+  group_wait: 5s
+  group_interval: 10s
+  repeat_interval: 1m
+
+receivers:
+  - name: local-webhook
+    webhook_configs:
+      - url: http://webhook:8080/
+        send_resolved: true
+```
+
+и `prometheus.yml`
+
+```yml
+global:
+  scrape_interval: 10s
+  evaluation_interval: 5s
+
+rule_files:
+  - /etc/prometheus/alert-rules.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets:
+            - alertmanager:9093
+
+scrape_configs:
+  - job_name: keycloak
+    metrics_path: /metrics
+    static_configs:
+      - targets:
+          - keycloak:9000
+```
+
+Запускаю сервисы
+```bash
+docker compose ps
+NAME                    IMAGE                              COMMAND                  SERVICE         CREATED          STATUS                             PORTS
+lab-5-alertmanager-1    prom/alertmanager:v0.33.1          "/bin/alertmanager -…"   alertmanager    30 seconds ago   Up 30 seconds                      127.0.0.1:9093->9093/tcp
+lab-5-gitlab-1          gitlab/gitlab-ee:19.6.0-ee.0       "/assets/init-contai…"   gitlab          5 days ago       Up 30 seconds (health: starting)   22/tcp, 80/tcp, 443/tcp
+lab-5-gitlab-runner-1   gitlab/gitlab-runner:v19.6.0       "/usr/bin/dumb-init …"   gitlab-runner   5 days ago       Up 2 minutes                       
+lab-5-grafana-1         grafana/grafana:13.2.1             "/run.sh"                grafana         7 days ago       Up 30 seconds                      127.0.0.1:3000->3000/tcp
+lab-5-keycloak-1        quay.io/keycloak/keycloak:26.7.4   "/opt/keycloak/bin/k…"   keycloak        31 seconds ago   Up 30 seconds                      127.0.0.1:8080->8080/tcp
+lab-5-nginx-1           nginx:stable-alpine                "/docker-entrypoint.…"   nginx           5 days ago       Up 30 seconds                      127.0.0.1:80->80/tcp, 127.0.0.1:443->443/tcp
+lab-5-prometheus-1      prom/prometheus:v3.13.2            "/bin/prometheus --c…"   prometheus      31 seconds ago   Up 30 seconds                      127.0.0.1:9090->9090/tcp
+lab-5-webhook-1         mendhak/http-https-echo:31         "docker-entrypoint.s…"   webhook         31 seconds ago   Up 30 seconds                      8080/tcp, 8443/tcp
+```
+
+Проверяю, что `Prometheus` может подключиться к `Keycloak` и получить его метрики. Для этого перехожу в `Targets` и смотрю состояние `keycloak:9000`
+
+![image30](images/image30.png)
+
+### Выбор метрик
+
+Перехожу в документацию `Keycloak`, там есть раздел по метрикам и их описание, а также там был раздел `Monitoring performance with Service Level Indicators`, который помог определить, какие показатели важны для мониторинга. 
+
+Ну беру самую базовую метрику, это доступность `Keycloak`, которую создает сам `Prometheus`.
+
+Условие для алерта - значение равно 0 в течение минуты. Если выбрать < 1 минуты, то алерт может сработать, когда `Keycloak` будет просто перезапускаться, поэтому это минимальное (мне кажется) время для проверки доступности
+
+```
+up{job="keycloak"}
+```
+
+Вторую метрику я решила взять - это количество серверных ошибок, мне показалось, что это важно, потому что если пользователь будет отправлять запросы, но при этом они будут возвращать ошибки при их обработке, то надо с этим чета делать
+
+Условие алерта - три и более серверные ошибки за пять минут. Одна ошибка например может быть случайной, но если произошло три ошибки за короткий промежуток, то это повод проверить сервис
+
+В документации метрика записана как `http_server_requests_seconds_count`, изменяю ее на: 
+
+```
+sum(increase(http_server_requests_seconds_count{job="keycloak",status=~"5.."}[5m])) or vector(0)
+``` 
+
+Третья метрика - среднее время обработки запросов, я беру его, так как если сервер например перегружен, то пользователи будут долго ждать входа
+
+Условие алерта - среднее время обработки выше 0,5 секунды в течение двух минут при наличии трафика. Условие проверяю в течение двух минут, чтобы заметить устойчивое повышение средней задержки. Дополнительно требую, чтобы за последние пять минут было обработано хотя бы пять запросов, а это даёт небольшую выборку для оценки производительности
+
+```
+sum(rate(http_server_requests_seconds_sum{job="keycloak"}[5m]))
+/
+sum(rate(http_server_requests_seconds_count{job="keycloak"}[5m]))
+```
+
+Теперь перехожу в `Grafana`, создаю дашборд, красиво его настраиваю и передаю метрики. 
+
+> вот блен у меня в графане роль viewer... добавляю в docker-compose переменную, которая делает меня админом
+> GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_PATH: "preferred_username == 'lildrake' && 'Admin' || 'Viewer'", графана будет проверять
+> кто заходит, и назначать моему пользователю роль админа. перезапускаю сервис
+
+![image31](images/image31.png)
+
+Теперь иду настраивать алерты в `alert-rules.yml`
+
+```yml
+groups:
+  - name: keycloak
+    rules:
+      - alert: KeycloakUnavailable
+        expr: up{job="keycloak"} == 0
+        for: 1m
+
+      - alert: KeycloakServerErrors
+        expr: sum(increase(http_server_requests_seconds_count{job="keycloak",status=~"5.."}[5m])) >= 3
+
+      - alert: KeycloakSlowResponses
+        expr: |
+          (
+            sum(rate(http_server_requests_seconds_sum{job="keycloak"}[5m]))
+            /
+            sum(rate(http_server_requests_seconds_count{job="keycloak"}[5m]))
+          ) > 0.5
+          and
+          sum(increase(http_server_requests_seconds_count{job="keycloak"}[5m])) >= 5
+        for: 2m
+```
+
+Проверяю работу алерта
+
+```bash
+docker compose stop keycloak
+```
+
+![image32](images/image32.png)
+
+
+_________
+## Вывод
+
+Реально чет тяжко мне было при выполнении этой лабы. Начало с созданием сервисов и nginx, а также конец с мониторингом еще нормально было, но вот этап с пайплайном меня выбил. 
+
+Мне сейчас прям нравится разбираться и читать документации, так как появляется полное представление о сервисе. Сразу становится ясно, что ему нужно, какие у него переменные, настройки, как он работает внутри. Юзать постоянно гптху скучно - сразу готовые ответы, в результате чего ты так и остаешься на этапе "а с чего начать писать докер композ?". Раньше я вообще ничего не понимала, с чего начать писать сервис, что мне делать, а сейчас мне оч нрав, что у меня знания начинают прям наслаиваться друг на друга, в плане того, что если не лезть в документацию а просто почитать описание какого-то нового сервиса, сразу понимаешь или догадываешься, что ему будет нужно. 
+
+Даж несмотря на то, что было тяжко, я все равно словила какой-то вайбик во время выполнения работы, мне особенно понравилось тыкаться и работать в гитлабе. Все равно конечно какие-то пробелы в понимании есть, но теперь у меня новый гештальт - полностью изучить гитлаб и научиться самостоятельно писать пайплайны. Не знаю мне просто почему-то нравится то, как выглядят пайплайны и слово оч смешное.. пайплайн.. ахрхапрх 
+
+
+
+
+
+
